@@ -3418,12 +3418,16 @@
     "folder": "Transmitters",
     "items": [
       {
+        "file": "glider_gun.json",
+        "name": "glider_gun"
+      },
+      {
         "file": "lazy_river.json",
         "name": "lazy_river"
       },
       {
-        "file": "lazy_river_markers.json",
-        "name": "lazy_river_markers"
+        "file": "switch.json",
+        "name": "switch"
       }
     ]
   },
@@ -3493,19 +3497,6 @@
       {
         "file": "bit3_toggle_p82_flipper_plus_pair.json",
         "name": "bit3_toggle_p82_flipper_plus_pair"
-      }
-    ]
-  },
-  {
-    "folder": "temp",
-    "items": [
-      {
-        "folder": "NewFinds4",
-        "items": []
-      },
-      {
-        "folder": "contact_sheets",
-        "items": []
       }
     ]
   }
