@@ -646,13 +646,13 @@
   // leads for fun: 0.3, 0.5, 0.7 and 0.9mm, each followed by its bold
   // version. Width is proportional to the lead size (0.3mm = the original
   // width, 0.9mm = 3x); bold keeps the width and makes the trail more
-  // solid. Starts at 0.3mm on every page load.
+  // solid. Starts at 0.3mm bold on every page load.
   const TRAIL_ALPHA = 0.3, TRAIL_ALPHA_BOLD = 0.6;
   const TRAIL_LEADS = [0.3, 0.5, 0.7, 0.9].flatMap(mm => [
     { name: mm.toFixed(1) + 'mm',        factor: mm / 0.3, alpha: TRAIL_ALPHA },
     { name: mm.toFixed(1) + 'mm bold',   factor: mm / 0.3, alpha: TRAIL_ALPHA_BOLD },
   ]);
-  let trailLeadIndex = 0;
+  let trailLeadIndex = 1; // 0.3mm bold
   // | (shift \\) cycles the grid's weight: default -> bold -> faint ->
   // default. The axes step up with the grid so they still stand out.
   // Starts at default on every page load.
