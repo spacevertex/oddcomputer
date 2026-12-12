@@ -626,10 +626,8 @@
     superwide: { label: 'superwide', span: 8500,  grid: 250 },
     ultrawide: { label: 'ultrawide', span: 55000, grid: 2500 },
   };
-  // 'zoomed' stays as shorthand for the close view
   let zoomLevel = 'default';       // a key of ZOOM_LEVELS
-  let zoomed = false;
-  // the wide levels: smaller dots, thinner trails
+  // the wide levels: smaller dots, thinner trails, no arrowheads
   function isWideView(){ return zoomLevel === 'wide' || zoomLevel === 'superwide' || zoomLevel === 'ultrawide'; }
   // drawn sizes shrink in the wide views so dense fields stay readable;
   // click hit-testing (14px) is deliberately left at the normal size, so
@@ -644,8 +642,9 @@
   const ACCEL_COLOR = '#f4efe2';
   // trail length: - (or _) steps down this list, = steps up; + is the
   // separate 20000 setting below. Starts at 500 on every page load; only
-  // those keys change it (Clear and the Trails toggle leave it alone). Each trail keeps at least TRAIL_KEEP_MIN points
-  // of history even when fewer are shown, so lengthening up to that much
+  // those keys change it (Clear and the Trails toggle leave it alone).
+  // Each trail keeps at least TRAIL_KEEP_MIN points of history even when
+  // fewer are shown, so lengthening up to that much
   // shows the extra history at once instead of waiting for it to grow.
   const TRAIL_PRESETS = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000];
   // trail thickness: \\ cycles eight steps named after mechanical-pencil
@@ -683,10 +682,14 @@
   let trailMax = false;
   function trailLen(){ return trailMax ? TRAIL_MAX : TRAIL_PRESETS[trailIndex]; }
   function trailKeep(){ return Math.max(TRAIL_KEEP_MIN, trailLen()); }
+  // trims in batches: letting a trail run up to TRAIL_TRIM_SLACK points over
+  // and then cutting it back costs far less than shifting the whole array
+  // by one point every tick (drawing only ever uses the newest points)
+  const TRAIL_TRIM_SLACK = 512;
   function pushTrailPoint(t, x, y){
     t.push({x, y});
     const keep = trailKeep();
-    if (t.length > keep) t.splice(0, t.length - keep);
+    if (t.length > keep + TRAIL_TRIM_SLACK) t.splice(0, t.length - keep);
   }
   // markers: inert reference points for designing (x places one, m
   // shows/hides them). They never move, are never anyone's nearest, and
@@ -706,17 +709,13 @@
     CELL = Math.min(W, H) / span;
   }
 
-  // level: a key of ZOOM_LEVELS (true/false still accepted: close / default).
-  // A centre, when given, moves the camera there; without one the view
+  // level: a key of ZOOM_LEVELS. A centre, when given, moves the camera there; without one the view
   // keeps its current centre. Shows the zoom banner, unless quietIfSame is
   // set and the level didn't change (Recall restoring the same zoom).
   function setZoom(level, cx, cy, quietIfSame){
-    if (level === true) level = 'close';
-    if (level === false) level = 'default';
     if (!ZOOM_LEVELS[level]) level = 'default';
     const changed = level !== zoomLevel;
     zoomLevel = level;
-    zoomed = (level === 'close');
     if (cx !== undefined){ camX = cx; camY = cy; }
     draw();
     if (changed || !quietIfSame) showZoomNote();
@@ -852,6 +851,10 @@
     return off;
   }
 
+  // the bobo grey, from the --bobo CSS variable (read once: getComputedStyle
+  // forces a style recalculation, too slow to call per particle per frame)
+  const BOBO_COLOR = getComputedStyle(document.documentElement).getPropertyValue('--bobo').trim();
+
   function randInt(min, max){
     return Math.floor(Math.random() * (max - min + 1)) + min;
   }
@@ -880,7 +883,7 @@
         y: randInt(BOBO_MIN, BOBO_MAX),
         vx: 0,
         vy: 0,
-        color: getComputedStyle(document.documentElement).getPropertyValue('--bobo').trim(),
+        color: BOBO_COLOR,
       });
     }
   }
@@ -903,7 +906,6 @@
     watch = null;
     updateWatchPanel();
     if (typeof hideContextMenu === 'function') hideContextMenu();
-    updateHud();
     draw();
   }
 
@@ -957,6 +959,7 @@
     }
     // dark while the sim plays (an oscillator passing back through its
     // saved state would flash it every period); stepping still shows it
+    // (fieldSig() is skipped while playing or with nothing saved; it walks the whole field)
     document.getElementById('btn-quicksave').classList.toggle('led', !playing && savedSig !== null && fieldSig() === savedSig);
     document.getElementById('btn-redo').classList.toggle('led', lastNewSnapshot !== null);
   }
@@ -973,7 +976,6 @@
     applyPalette(); // the snapshot holds the colours current at Quicksave; show it in today's colourway
     trails = particles.map(p => p.type === 'nearest' ? [{x:p.x, y:p.y}] : null);
     tick = 0;
-    updateHud();
     if (lastNewView) setZoom(lastNewView.zoomLevel, lastNewView.camX, lastNewView.camY, true);
     if (placementActive || addActive) updatePlacementIndicator(); // re-anchor the coord label (also draws)
     else draw();
@@ -1053,7 +1055,7 @@
   }
 
   // ---------- oscillator watch ----------
-  // Click a nearest particle to start watching it. We hash the exact
+  // Watch (particle menu) starts on one nearest. We hash the exact
   // (position, velocity) state of the growing dependency cluster every
   // tick; a repeated hash means a true cycle (deterministic + integer
   // state means "repeats exactly" implies "repeats forever"). Once found,
@@ -1417,7 +1419,6 @@
     });
     return set;
   }
-  function computeActiveBobos(){ return computeActiveBobosIn(particles); }
 
   function step(){
     // simultaneous update: compute deltas from current positions first.
@@ -1442,7 +1443,6 @@
       pushTrailPoint(t, particles[i].x, particles[i].y);
     });
     tick++;
-    updateHud();
   }
 
   // < : one tick back. The rule is exactly reversible: the previous position
@@ -1476,10 +1476,6 @@
     draw();
   }
 
-  function updateHud(){
-    // tick display removed; kept as a no-op hook in case future state needs syncing
-  }
-
   function worldToScreen(x, y){
     const cell = viewCell();
     const cx = camX, cy = camY;
@@ -1507,8 +1503,7 @@
     // grid: spacing set per zoom level in ZOOM_LEVELS (every 1 unit in the
     // close view, so individual lattice points are visible; 10 by default;
     // coarser at each wider level, so it stays a grid rather than a haze).
-    // Extent is computed from
-    // whatever's actually visible on screen right now — not a fixed
+    // Extent is computed from whatever's actually visible on screen right now — not a fixed
     // +-100 — so wide monitors (where the visible world width can exceed
     // the height, since scale is set by the smaller dimension) still get
     // full-width coverage instead of gridlines stopping partway across.
@@ -1634,16 +1629,17 @@
         }
       });
     }
-    if (vectorMode === 2){
+    // acceleration isn't drawn at superwide or ultrawide (the mode stays on,
+    // dot and all; there's just nothing to see at that scale)
+    if (vectorMode === 2 && zoomLevel !== 'superwide' && zoomLevel !== 'ultrawide'){
       // acceleration: the push each nearest gets on the NEXT tick, worked out
       // from where everything is now (the same rule step() uses). Drawn from
       // the particle, nearly to scale (one unit per component, so 1 or 1.4
       // units, cut to 90% so the head stays clear of a particle sitting on
-      // the point it reaches), with an arrowhead at the three closest zooms so it can't be mistaken for the velocity
-      // line, in one light colour whatever the particle's colour. To scale
-      // at every zoom, like the velocity line. A particle
-      // whose tied neighbours cancel out (no push this tick) gets a small
-      // ring instead.
+      // the point it reaches), in one light colour whatever the particle's
+      // colour, with an arrowhead at the three closest zooms. To scale at
+      // every zoom, like the velocity line. A particle whose tied
+      // neighbours cancel out (no push this tick) gets four small dashes instead.
       const cell = viewCell();
       ctx.strokeStyle = ACCEL_COLOR; ctx.fillStyle = ACCEL_COLOR;
       ctx.lineWidth = 1.5;
@@ -1652,7 +1648,16 @@
         const d = neighborDeltaIn(drawArr, i);
         const {sx, sy} = worldToScreen(p.x, p.y);
         if (!d.dvx && !d.dvy){
-          ctx.beginPath(); ctx.arc(sx, sy, 8 * dotScale(), 0, Math.PI*2); ctx.stroke();
+          // no push: four short dashes pointing away from the particle, up,
+          // down, left and right (balanced on both axes); not a ring, so it
+          // can't be mistaken for a selection or watch
+          const r1 = 7 * dotScale(), r2 = 11 * dotScale();
+          ctx.beginPath();
+          ctx.moveTo(sx + r1, sy); ctx.lineTo(sx + r2, sy);
+          ctx.moveTo(sx - r1, sy); ctx.lineTo(sx - r2, sy);
+          ctx.moveTo(sx, sy + r1); ctx.lineTo(sx, sy + r2);
+          ctx.moveTo(sx, sy - r1); ctx.lineTo(sx, sy - r2);
+          ctx.stroke();
           return;
         }
         const ux = d.dvx, uy = -d.dvy;               // screen y runs down
@@ -1664,7 +1669,7 @@
       });
     }
 
-    // markers: faint X shapes, drawn under everything that moves
+    // markers: faint X shapes, drawn under the particles
     if (showMarkers){
       const m = 4 * dotScale();
       ctx.lineWidth = 1.5;
@@ -1805,7 +1810,7 @@
         const x = Math.round(placementCenterX + p.x);
         const y = Math.round(placementCenterY + p.y);
         const {sx,sy} = worldToScreen(x,y);
-        ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--bobo').trim();
+        ctx.fillStyle = BOBO_COLOR;
         const s = 5 * dotScale();
         ctx.fillRect(sx-s/2, sy-s/2, s, s);
       });
@@ -1815,15 +1820,14 @@
     // add-particle ghost. Bobo: a single square candidate, matching its
     // real square appearance, no velocity phase since bobos never move.
     // Nearest: phase 0 shows a candidate dot; phase 1 fixes that position
-    // and shows a velocity-vector preview, styled exactly like the vector
-    // view's line segments — no arrowhead, since it's a preview of what
-    // the created particle's velocity line will actually look like.
+    // and shows the velocity as an arrow (at every zoom, since it's the
+    // thing being set; at rest, just the dot).
     if (addActive && !previewActive){
       ctx.save();
       ctx.globalAlpha = 0.65;
       if (addKind === 'bobo'){
         const {sx, sy} = worldToScreen(placementCenterX, placementCenterY);
-        ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--bobo').trim();
+        ctx.fillStyle = BOBO_COLOR;
         ctx.fillRect(sx-3.5, sy-3.5, 7, 7);
       } else if (addKind === 'marker'){
         const {sx, sy} = worldToScreen(placementCenterX, placementCenterY);
@@ -1853,9 +1857,8 @@
         ctx.moveTo(start.sx, start.sy);
         ctx.lineTo(end.sx, end.sy);
         ctx.stroke();
-        ctx.beginPath();
-        ctx.arc(end.sx, end.sy, 3, 0, Math.PI*2);
-        ctx.fill();
+        const dx = end.sx - start.sx, dy = end.sy - start.sy;
+        if (dx || dy) arrowhead(end.sx, end.sy, dx, dy, Math.min(HEAD, 0.45 * Math.hypot(dx, dy)));
       }
       ctx.restore();
     }
@@ -1868,7 +1871,11 @@
   const TICKS_PER_SEC = 20; // was the slider's max
 
   function loop(now){
-    const dt = (now - last)/1000;
+    // capped: animation frames stop while the tab is hidden, and without a
+    // cap the first frame back would try to run every missed tick at once
+    // (minutes of them), freezing the page and jumping the field ahead.
+    // So the sim simply pauses while the tab is in the background.
+    const dt = Math.min((now - last)/1000, 0.25);
     last = now;
     if (playing || previewActive){
       acc += dt;
@@ -2013,7 +2020,7 @@
     initSpeedVal.textContent = '±' + v;
   });
 
-  // click any particle to open a small menu (Watch for nearest, Delete for either)
+  // removes particles[i]; a marker keeps any watch going, anything else ends it
   function deleteParticle(i){
     if (particles[i] && particles[i].type === 'marker' && watch){
       // markers aren't part of any watched cluster, so the watch can survive:
@@ -2103,7 +2110,7 @@
     document.getElementById('ctx-center').addEventListener('click', (e)=>{
       e.stopPropagation();
       hideContextMenu();
-      camX = particles[index].x; camY = particles[index].y;
+      camX = p.x; camY = p.y;
       if (placementActive || addActive) updatePlacementIndicator();
       else draw();
     });
@@ -2116,10 +2123,11 @@
     document.getElementById('ctx-delete').addEventListener('click', (e)=>{
       e.stopPropagation();
       // more than one particle on this exact spot: ask which one goes
-      const stack = stackAt(particles[index]);
+      const stack = stackAt(p);
       if (stack.length > 1){ showDeleteStackMenu(stack, menuX, menuY); return; }
       hideContextMenu();
-      deleteParticle(index);
+      const i = particles.indexOf(p);
+      if (i >= 0) deleteParticle(i);
     });
   }
 
@@ -2332,10 +2340,10 @@
   // Same candidate-tracking mechanics as pattern placement (shared
   // placementCenterX/Y, mousemove/ijkl/Enter). Nearest particles need two
   // phases: first click sets position, second sets where its velocity
-  // vector points — rendered exactly like the vector-view line, no
-  // arrowhead. Bobos have no velocity, so they finish after one phase.
+  // vector points. Bobos and markers have no velocity, so they finish
+  // after one phase.
   let addActive = false;
-  let addKind = 'nearest'; // 'nearest' or 'bobo'
+  let addKind = 'nearest'; // 'nearest', 'bobo' or 'marker'
   let addPhase = 0; // 0 = choosing position, 1 = choosing velocity endpoint (nearest only)
   let addX = 0, addY = 0; // confirmed position, once phase advances to 1
   // y swaps what ijkl and the mouse move (in phase 0 it first fixes the
@@ -2440,12 +2448,10 @@
       return;
     }
     if (addKind === 'bobo'){
-      const boboColor = getComputedStyle(document.documentElement).getPropertyValue('--bobo').trim();
-      particles.push({ type:'bobo', x, y, vx:0, vy:0, color: boboColor });
+      particles.push({ type:'bobo', x, y, vx:0, vy:0, color: BOBO_COLOR });
       trails.push(null);
       addActive = false;
       updatePlacementUI();
-      updateHud();
       draw();
       return;
     }
@@ -2468,7 +2474,6 @@
       addEditPos = false;
       setStickyNote(null);
       updatePlacementUI();
-      updateHud();
       draw();
     }
   }
@@ -2517,7 +2522,7 @@
     const cx = (minX + maxX) / 2;
     const cy = (minY + maxY) / 2;
 
-    const relNearest = nearestIn.map(p => ({ x: p.x - cx, y: p.y - cy, vx: p.vx, vy: p.vy }));
+    const relNearest = nearestIn.map(p => ({ x: p.x - cx, y: p.y - cy, vx: p.vx || 0, vy: p.vy || 0 })); // a missing velocity means at rest
     const relBobo = boboIn.map(p => ({ x: p.x - cx, y: p.y - cy }));
     // markers never move, so pre-roll leaves them alone; only rotate/mirror touch them
     const relMarker = markerIn.map(p => ({ x: p.x - cx, y: p.y - cy }));
@@ -2604,7 +2609,6 @@
   function commitPlacement(centerX, centerY){
     if (!pendingPattern) return;
     revertPreview();
-    const boboColor = getComputedStyle(document.documentElement).getPropertyValue('--bobo').trim();
     pendingPattern.nearestRel.forEach(p=>{
       const x = Math.round(centerX + p.x);
       const y = Math.round(centerY + p.y);
@@ -2614,7 +2618,7 @@
     pendingPattern.boboRel.forEach(p=>{
       const x = Math.round(centerX + p.x);
       const y = Math.round(centerY + p.y);
-      particles.push({ type:'bobo', x, y, vx:0, vy:0, color: boboColor });
+      particles.push({ type:'bobo', x, y, vx:0, vy:0, color: BOBO_COLOR });
       trails.push(null);
     });
     pendingPattern.markerRel.forEach(p=>{
@@ -2624,7 +2628,6 @@
     pendingPattern = null;
     placementActive = false;
     updatePlacementUI();
-    updateHud();
     draw();
   }
 
@@ -2662,19 +2665,12 @@
     }
     if (key === 'p'){
       e.preventDefault();
-      if (placementActive){
-        // pressed once, starts a preview; pressed again mid-preview,
-        // reverts to the snapshot and immediately replays from scratch —
-        // a deterministic re-run, since nothing about the snapshot changed
-        if (previewActive) revertPreview();
-        startPreview();
-      } else {
-        // a hand-added particle gets the same dry run as a pattern: p runs
-        // it against the live field without placing it (a nearest whose
-        // velocity isn't chosen yet runs motionless); p again replays
-        if (previewActive) revertPreview();
-        startPreview();
-      }
+      // pressed once, starts a preview; pressed again mid-preview, reverts
+      // to the snapshot and replays from scratch (a deterministic re-run).
+      // A hand-added particle gets the same dry run as a pattern (a nearest
+      // whose velocity isn't chosen yet runs motionless).
+      if (previewActive) revertPreview();
+      startPreview();
       return;
     }
     if (key === 'enter'){
@@ -3050,12 +3046,11 @@
       }
     }
 
-    const boboColor = getComputedStyle(document.documentElement).getPropertyValue('--bobo').trim();
     arr.forEach((p, j) => {
       if (p.type !== 'bobo') return;
       const [px, py] = toPx(p.x, p.y);
       if (px < -6 || py < -6 || px > S + 6 || py > S + 6) return;
-      g.fillStyle = activeBobos.has(j) ? '#c9d6dc' : boboColor;
+      g.fillStyle = activeBobos.has(j) ? '#c9d6dc' : BOBO_COLOR;
       g.fillRect(px - 3, py - 3, 6, 6);
     });
 
@@ -3266,7 +3261,6 @@
     tick = 0;
     colorCounter = 0;
     camX = 0; camY = 0; // Clear recenters the camera on the origin (zoom level is kept)
-    updateHud();
     draw();
   });
 
@@ -3316,7 +3310,8 @@
     updateTrailDot();
     showNote(trailLen() + ' tick trails');
     draw();
-  }  function updateTrailDot(){
+  }
+  function updateTrailDot(){
     const b = document.getElementById('btn-trails-toggle');
     b.classList.toggle('trail-custom', trailMax || trailIndex !== TRAIL_DEFAULT_INDEX);
     b.classList.toggle('trail-max', trailMax);
@@ -3409,12 +3404,14 @@
       toggleHelp();
       return;
     }
-    // keys with no console button: h = home (camera to 0,0, same zoom),
-    // 9 / 0 = zoom out / in, ) = zoom in, past close to macro (not in the help), ] and [ = colourways, \\ = trail thickness,
-    // | = grid weight (default, bold, faint), * = bobo highlight on / off,
-    // x = place a marker, m = show/hide markers, < = one tick back (not in
-    // the help), - (also _) and = =
-    // shorter / longer trails, + = 20000 tick trails
+    // keys with no console button:
+    //   h      home (camera to 0,0, same zoom)
+    //   9 / 0  zoom out / in;  )  zoom in, past close to macro (not in help)
+    //   ] [    colourway / remix;  \\  trail thickness
+    //   |      grid weight (default, bold, faint);  *  bobo highlight on/off
+    //   x      place a marker;  m  show/hide markers
+    //   <      one tick back (not in help)
+    //   - _ =  shorter / longer trails;  +  20000 tick trails
     const k = e.key.toLowerCase();
     if (k === 'h'){ e.preventDefault(); goHome(); return; }
     if (k === '9'){ e.preventDefault(); stepZoom(-1); return; }  // out
