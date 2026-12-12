@@ -619,6 +619,7 @@
   // zoom levels: world units visible across the screen's short side, and
   // the grid spacing drawn at that level
   const ZOOM_LEVELS = {
+    macro:     { label: 'macro',     span: 12,    grid: 1 },   // ) only: not in the menus or the 9 / 0 steps
     close:     { label: 'close',     span: 30,    grid: 1 },
     default:   { label: 'default',   span: 200,   grid: 10 },
     wide:      { label: 'wide',      span: 1300,  grid: 50 },
@@ -983,7 +984,10 @@
   const ZOOM_ORDER = ['ultrawide', 'superwide', 'wide', 'default', 'close'];
   function stepZoom(dir){
     hideContextMenu();
-    const i = Math.max(0, Math.min(ZOOM_ORDER.length - 1, ZOOM_ORDER.indexOf(zoomLevel) + dir));
+    // macro sits just past the end of the list: 9 from there goes to close,
+    // and so does 0 (like - or = from 20000 tick trails)
+    const at = zoomLevel === 'macro' ? ZOOM_ORDER.length : ZOOM_ORDER.indexOf(zoomLevel);
+    const i = Math.max(0, Math.min(ZOOM_ORDER.length - 1, at + dir));
     setZoom(ZOOM_ORDER[i]);
     if (placementActive || addActive) updatePlacementIndicator();
   }
@@ -1564,7 +1568,7 @@
       const cell = viewCell(), ox = W/2 - camX*cell, oy = H/2 + camY*cell;
       const PAD = 4, MIN_STEP = isWideView() ? 1.5 : 0.5;
       ctx.globalAlpha = TRAIL_LEADS[trailLeadIndex].alpha;
-      ctx.lineWidth = (zoomLevel === 'close' ? 2 : isWideView() ? 1 : 1.2) * TRAIL_LEADS[trailLeadIndex].factor; // heavier up close, lighter far out; \\ picks the lead
+      ctx.lineWidth = (zoomLevel === 'close' || zoomLevel === 'macro' ? 2 : isWideView() ? 1 : 1.2) * TRAIL_LEADS[trailLeadIndex].factor; // heavier up close, lighter far out; \\ picks the lead
       for (let i = 0; i < drawArr.length; i++){
         const t = drawTrails[i];
         if (!t || t.length < 2) continue;
@@ -1594,10 +1598,25 @@
       }
       ctx.globalAlpha = 1;
     }
+    // arrowheads on vectors only at macro, close and default zoom
+    const heads = zoomLevel === 'macro' || zoomLevel === 'close' || zoomLevel === 'default';
+    const HEAD = zoomLevel === 'macro' ? 8 : 6;   // arrowhead length in px: a touch bigger at macro
+    // filled arrowhead with its tip at (ex, ey), pointing along (dx, dy);
+    // h is its length in px (shrunk on short lines so it doesn't swallow them)
+    const arrowhead = (ex, ey, dx, dy, h = HEAD) => {
+      const ang = Math.atan2(dy, dx);
+      ctx.beginPath();
+      ctx.moveTo(ex, ey);
+      ctx.lineTo(ex - h * Math.cos(ang - 0.45), ey - h * Math.sin(ang - 0.45));
+      ctx.lineTo(ex - h * Math.cos(ang + 0.45), ey - h * Math.sin(ang + 0.45));
+      ctx.closePath(); ctx.fill();
+    };
     if (showVectors){
-      // a plain line segment per nearest particle from its current
-      // position to position+velocity — no arrowhead. Often jumps to a
-      // different segment next tick since velocity itself changes.
+      // a line segment per nearest particle from its current position to
+      // position+velocity, in the particle's colour. Arrowheads only at
+      // macro, close and default zoom; further out they'd just be clutter.
+      // Often jumps to a different segment next tick since velocity itself
+      // changes.
       drawArr.forEach((p, i)=>{
         if (p.type !== 'nearest') return;
         const a = worldToScreen(p.x, p.y);
@@ -1608,15 +1627,21 @@
         ctx.moveTo(a.sx, a.sy);
         ctx.lineTo(b.sx, b.sy);
         ctx.stroke();
+        if (heads && (p.vx || p.vy)){
+          ctx.fillStyle = colorForDraw(i);
+          const dx = b.sx - a.sx, dy = b.sy - a.sy;
+          arrowhead(b.sx, b.sy, dx, dy, Math.min(HEAD, 0.45 * Math.hypot(dx, dy)));
+        }
       });
     }
     if (vectorMode === 2){
       // acceleration: the push each nearest gets on the NEXT tick, worked out
       // from where everything is now (the same rule step() uses). Drawn from
-      // the particle, to scale (one unit per component, so 1 or 1.4 units
-      // long), with an arrowhead so it can't be mistaken for the velocity
-      // line, in one light colour whatever the particle's colour. Kept at
-      // least 14px long so it still reads at the wider zooms. A particle
+      // the particle, nearly to scale (one unit per component, so 1 or 1.4
+      // units, cut to 90% so the head stays clear of a particle sitting on
+      // the point it reaches), with an arrowhead at the three closest zooms so it can't be mistaken for the velocity
+      // line, in one light colour whatever the particle's colour. To scale
+      // at every zoom, like the velocity line. A particle
       // whose tied neighbours cancel out (no push this tick) gets a small
       // ring instead.
       const cell = viewCell();
@@ -1632,15 +1657,10 @@
         }
         const ux = d.dvx, uy = -d.dvy;               // screen y runs down
         const n = Math.hypot(ux, uy);
-        const len = Math.max(14, n * cell);
+        const len = 0.9 * n * cell;
         const ex = sx + ux / n * len, ey = sy + uy / n * len;
-        const ang = Math.atan2(uy, ux), h = 6;
         ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, ey); ctx.stroke();
-        ctx.beginPath();
-        ctx.moveTo(ex, ey);
-        ctx.lineTo(ex - h * Math.cos(ang - 0.45), ey - h * Math.sin(ang - 0.45));
-        ctx.lineTo(ex - h * Math.cos(ang + 0.45), ey - h * Math.sin(ang + 0.45));
-        ctx.closePath(); ctx.fill();
+        if (heads) arrowhead(ex, ey, ux, uy);
       });
     }
 
@@ -3390,7 +3410,7 @@
       return;
     }
     // keys with no console button: h = home (camera to 0,0, same zoom),
-    // 9 / 0 = zoom out / in, ] and [ = colourways, \\ = trail thickness,
+    // 9 / 0 = zoom out / in, ) = zoom in, past close to macro (not in the help), ] and [ = colourways, \\ = trail thickness,
     // | = grid weight (default, bold, faint), * = bobo highlight on / off,
     // x = place a marker, m = show/hide markers, < = one tick back (not in
     // the help), - (also _) and = =
@@ -3399,6 +3419,15 @@
     if (k === 'h'){ e.preventDefault(); goHome(); return; }
     if (k === '9'){ e.preventDefault(); stepZoom(-1); return; }  // out
     if (k === '0'){ e.preventDefault(); stepZoom(1); return; }   // in
+    // ) (shift 0) zooms in like 0, and from close goes one step further, to macro
+    if (e.key === ')'){
+      e.preventDefault();
+      if (zoomLevel === 'close' || zoomLevel === 'macro'){
+        hideContextMenu(); setZoom('macro');
+        if (placementActive || addActive) updatePlacementIndicator();
+      } else stepZoom(1);
+      return;
+    }
     if (e.key === ']'){ e.preventDefault(); stepColorway(); return; }
     if (e.key === '['){ e.preventDefault(); remixPalette(); return; }
     if (e.key === '*'){ e.preventDefault(); boboHighlight = !boboHighlight; showNote(boboHighlight ? 'default bobo' : 'unlit bobo'); draw(); return; }
